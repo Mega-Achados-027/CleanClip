@@ -1,0 +1,6 @@
+{
+  "name": "VideoVault Local",
+  "description": "Aplicativo web local para listar e baixar vídeos em lote de perfis do TikTok, Instagram e YouTube Shorts via backend em localhost:8000.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

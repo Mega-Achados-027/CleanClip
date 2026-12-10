@@ -1,0 +1,52 @@
+export type BrowserCookieOption = '' | 'chrome' | 'edge' | 'firefox';
+
+export interface VideoItem {
+  id: string;
+  title: string;
+  thumbnail: string;
+  views: number | string;
+  url: string;
+}
+
+export interface FetchProfilePayload {
+  url: string;
+  limit: number;
+  browser: string | null;
+}
+
+export interface FetchProfileResponse {
+  profile_name: string;
+  videos: VideoItem[];
+}
+
+export interface DownloadVideoPayload {
+  video_url: string;
+  profile_name: string;
+  browser: string | null;
+}
+
+export interface DownloadVideoResponse {
+  folder?: string;
+  path?: string;
+  output_dir?: string;
+  status?: string;
+  message?: string;
+  error?: string;
+}
+
+export type DownloadStatus = 'idle' | 'queued' | 'downloading' | 'saved' | 'error';
+
+export interface VideoDownloadState {
+  status: DownloadStatus;
+  folder?: string;
+  errorMessage?: string;
+}
+
+export interface ToastItem {
+  id: string;
+  type: 'success' | 'error' | 'info';
+  title: string;
+  videoTitle?: string;
+  folder?: string;
+  message?: string;
+}
