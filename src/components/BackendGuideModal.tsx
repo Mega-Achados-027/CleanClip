@@ -50,12 +50,37 @@ class DownloadReq(BaseModel):
     profile_name: str
     browser: Optional[str] = None
 
+from concurrent.futures import ThreadPoolExecutor
+
+def extract_view_count(entry: dict) -> int:
+    if not isinstance(entry, dict):
+        return 0
+    for key in ("view_count", "play_count", "views", "playCount", "viewCount"):
+        val = entry.get(key)
+        if val not in (None, "", 0, "0"):
+            try:
+                return int(float(val))
+            except (TypeError, ValueError):
+                pass
+    stats = entry.get("statistics") or entry.get("stats") or {}
+    if isinstance(stats, dict):
+        for key in ("playCount", "play_count", "viewCount", "view_count", "views"):
+            val = stats.get(key)
+            if val not in (None, "", 0, "0"):
+                try:
+                    return int(float(val))
+                except (TypeError, ValueError):
+                    pass
+    return 0
+
 @app.post("/api/fetch-profile")
 def fetch_profile(req: FetchProfileReq):
+    max_limit = max(1, min(req.limit, 100))
     ydl_opts = {
-        "extract_flat": True,
-        "playlistend": max(1, req.limit),
+        "extract_flat": "in_playlist",
+        "playlistend": max_limit,
         "quiet": True,
+        "ignoreerrors": True,
     }
     if req.browser:
         ydl_opts["cookiesfrombrowser"] = (req.browser,)
@@ -63,20 +88,43 @@ def fetch_profile(req: FetchProfileReq):
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(req.url, download=False)
         profile_name = info.get("uploader") or info.get("channel") or info.get("title") or "perfil"
-        entries = info.get("entries") or [info]
+        entries = (info.get("entries") or [info])[:max_limit]
         videos = []
-        for idx, entry in enumerate(entries[:req.limit]):
+        missing_views = []
+        for idx, entry in enumerate(entries):
             if not entry:
                 continue
             thumbs = entry.get("thumbnails") or []
             thumb_url = entry.get("thumbnail") or (thumbs[-1]["url"] if thumbs else "")
+            v_url = entry.get("url") or entry.get("webpage_url") or req.url
+            views = extract_view_count(entry)
             videos.append({
-                "id": str(entry.get("id") or idx),
+                "id": str(entry.get("id") or f"clip_{idx + 1}"),
                 "title": entry.get("title") or entry.get("description") or f"Vídeo {idx + 1}",
                 "thumbnail": thumb_url,
-                "views": entry.get("view_count") or 0,
-                "url": entry.get("url") or entry.get("webpage_url") or req.url,
+                "view_count": int(views),
+                "url": v_url,
             })
+            if views <= 0 and v_url.startswith("http"):
+                missing_views.append(len(videos) - 1)
+
+        if missing_views:
+            def fetch_full_views(video_url: str) -> int:
+                opts = {"extract_flat": False, "skip_download": True, "quiet": True, "noplaylist": True}
+                if req.browser:
+                    opts["cookiesfrombrowser"] = (req.browser,)
+                try:
+                    with yt_dlp.YoutubeDL(opts) as detail_ydl:
+                        meta = detail_ydl.extract_info(video_url, download=False)
+                        return extract_view_count(meta)
+                except Exception:
+                    return 0
+
+            with ThreadPoolExecutor(max_workers=min(6, len(missing_views))) as pool:
+                futures = {pool.submit(fetch_full_views, videos[i]["url"]): i for i in missing_views}
+                for fut, i in futures.items():
+                    videos[i]["view_count"] = int(fut.result() or 0)
+
         return {"profile_name": profile_name, "videos": videos}
 
 @app.post("/api/download")
@@ -148,7 +196,7 @@ def download_video(req: DownloadReq):
                 Recebe <code className="text-zinc-200">{`{ url, limit, browser }`}</code>
               </p>
               <p className="text-zinc-400">
-                Retorna <code className="text-zinc-200">{`{ profile_name, videos: [{ id, title, thumbnail, views, url }] }`}</code>
+                Retorna <code className="text-zinc-200">{`{ profile_name, videos: [{ id, title, thumbnail, view_count, url }] }`}</code>
               </p>
             </div>
             <div className="rounded-lg bg-zinc-950 border border-zinc-800 p-3.5">

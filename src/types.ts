@@ -3,8 +3,10 @@ export type BrowserCookieOption = '' | 'chrome' | 'edge' | 'firefox';
 export interface VideoItem {
   id: string;
   title: string;
+  description?: string;
   thumbnail: string;
-  views: number | string;
+  view_count: number;
+  views?: number | string;
   url: string;
 }
 

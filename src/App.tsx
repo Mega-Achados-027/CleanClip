@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useMemo } from 'react';
 import {
   Search,
   Download,
@@ -14,7 +14,6 @@ import {
   AlertCircle,
   KeyRound,
   X,
-  Film,
   Copy,
   Check,
   PlayCircle,
@@ -40,7 +39,7 @@ import { VideoCard } from './components/VideoCard';
 import { BackendGuideModal } from './components/BackendGuideModal';
 
 const API_BASE_URL = 'http://localhost:8000';
-type SortOrderOption = 'recent' | 'most_viewed' | 'least_viewed';
+type SortByOption = 'recent' | 'most_viewed' | 'least_viewed';
 
 export default function App() {
   // Search Form State
@@ -56,7 +55,7 @@ export default function App() {
   const [videos, setVideos] = useState<VideoItem[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [searchFilter, setSearchFilter] = useState<string>('');
-  const [sortOrder, setSortOrder] = useState<SortOrderOption>('recent');
+  const [sortBy, setSortBy] = useState<SortByOption>('recent');
 
   // Download States per Video ID
   const [downloadStates, setDownloadStates] = useState<
@@ -115,7 +114,7 @@ export default function App() {
       setSelectedIds(new Set(demoData.videos.map((v) => v.id)));
       setDownloadStates({});
       setSearchFilter('');
-      setSortOrder('recent');
+      setSortBy('recent');
       setIsFetchingProfile(false);
       return;
     }
@@ -141,7 +140,24 @@ export default function App() {
       }
 
       const data: FetchProfileResponse = await response.json();
-      const loadedVideos = Array.isArray(data.videos) ? data.videos : [];
+      const rawVideos = Array.isArray(data.videos) ? data.videos : [];
+      const seenIds = new Set<string>();
+      const loadedVideos: VideoItem[] = rawVideos.map((v, idx) => {
+        const baseId = String(v.id || v.url || `clip_${idx + 1}`).trim() || `clip_${idx + 1}`;
+        const uniqueId = seenIds.has(baseId) ? `${baseId}_${idx + 1}` : baseId;
+        seenIds.add(uniqueId);
+
+        const numericViews =
+          typeof v.view_count === 'number' && Number.isFinite(v.view_count)
+            ? Math.max(0, Math.round(v.view_count))
+            : parseViewsCount(v.view_count ?? v.views);
+
+        return {
+          ...v,
+          id: uniqueId,
+          view_count: numericViews,
+        };
+      });
 
       setIsDemoMode(false);
       setProfileName(data.profile_name || 'Perfil Encontrado');
@@ -149,7 +165,7 @@ export default function App() {
       setSelectedIds(new Set(loadedVideos.map((v) => v.id)));
       setDownloadStates({});
       setSearchFilter('');
-      setSortOrder('recent');
+      setSortBy('recent');
     } catch (err) {
       const msg =
         err instanceof Error
@@ -280,26 +296,29 @@ export default function App() {
     }
   };
 
-  // Filtragem por texto e Ordenação ("Mais recentes (padrão)", "Mais vistos", "Menos vistos")
-  const filteredAndSortedVideos = React.useMemo(() => {
+  // Filtragem por texto e Ordenação imediata ("Mais recentes (padrão)", "Mais vistos", "Menos vistos")
+  const sortedVideos = useMemo(() => {
     const query = searchFilter.trim().toLowerCase();
-    const filtered = videos.filter((v) => {
+    const filteredVideos = videos.filter((v) => {
       if (!query) return true;
-      return (v.title || '').toLowerCase().includes(query);
+      return (
+        (v.title || '').toLowerCase().includes(query) ||
+        (v.description || '').toLowerCase().includes(query)
+      );
     });
 
-    if (sortOrder === 'most_viewed') {
-      return [...filtered].sort(
-        (a, b) => parseViewsCount(b.views) - parseViewsCount(a.views)
+    if (sortBy === 'most_viewed') {
+      return [...filteredVideos].sort(
+        (a, b) => Number(b.view_count || 0) - Number(a.view_count || 0)
       );
     }
-    if (sortOrder === 'least_viewed') {
-      return [...filtered].sort(
-        (a, b) => parseViewsCount(a.views) - parseViewsCount(b.views)
+    if (sortBy === 'least_viewed') {
+      return [...filteredVideos].sort(
+        (a, b) => Number(a.view_count || 0) - Number(b.view_count || 0)
       );
     }
-    return filtered;
-  }, [videos, searchFilter, sortOrder]);
+    return filteredVideos;
+  }, [videos, searchFilter, sortBy]);
 
   // Download em lote: um por vez (sequencial) para não travar o backend
   const handleDownloadSelected = async () => {
@@ -659,7 +678,7 @@ export default function App() {
                     {searchFilter.trim() && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span>{filteredAndSortedVideos.length} filtrados</span>
+                        <span>{sortedVideos.length} filtrados</span>
                       </>
                     )}
                     <span aria-hidden="true">·</span>
@@ -720,9 +739,9 @@ export default function App() {
                   <div className="relative">
                     <ArrowUpDown className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-400" />
                     <select
-                      value={sortOrder}
+                      value={sortBy}
                       onChange={(e) =>
-                        setSortOrder(e.target.value as SortOrderOption)
+                        setSortBy(e.target.value as SortByOption)
                       }
                       aria-label="Ordenar vídeos"
                       className="rounded-lg bg-zinc-950 border border-zinc-800 focus:border-purple-500 focus:outline-none pl-8 pr-7 py-2 text-xs font-medium text-zinc-100 transition-colors cursor-pointer"
@@ -820,7 +839,7 @@ export default function App() {
 
             {/* Grid de Cards 9:16 */}
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-              {filteredAndSortedVideos.map((video) => (
+              {sortedVideos.map((video) => (
                 <VideoCard
                   key={video.id}
                   video={video}
@@ -835,7 +854,7 @@ export default function App() {
               ))}
             </div>
 
-            {filteredAndSortedVideos.length === 0 && (
+            {sortedVideos.length === 0 && (
               <div className="rounded-xl bg-zinc-900 border border-zinc-800 p-8 text-center">
                 <p className="text-sm text-zinc-400">
                   Nenhum vídeo encontrado com o filtro "{searchFilter}".
@@ -887,7 +906,7 @@ export default function App() {
                 className="inline-flex items-center gap-2 rounded-xl bg-purple-600 hover:bg-purple-500 px-4 py-2.5 text-xs font-semibold text-white border border-purple-400/30 shadow-[0_0_18px_rgba(147,51,234,0.3)] transition-all cursor-pointer whitespace-nowrap"
               >
                 <PlayCircle className="h-4 w-4 text-white stroke-[2.25]" />
-                <span>Carregar Perfil de Demonstração (Ex: 12.5K / 1.2M views)</span>
+                <span>Carregar Perfil de Demonstração (Ex: 12,4 mil / 1,2 mi views)</span>
               </button>
 
               <button

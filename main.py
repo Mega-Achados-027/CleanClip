@@ -1,7 +1,8 @@
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import yt_dlp
 from fastapi import FastAPI, HTTPException
@@ -64,6 +65,131 @@ def normalize_profile_url(url: str) -> str:
     return clean_url
 
 
+def _parse_int_views(value: Any) -> int:
+    """Converte inteiros, floats ou strings compactas (ex: '12.4K', '1,2 mi') para int."""
+    if value is None or isinstance(value, bool):
+        return 0
+    if isinstance(value, (int, float)):
+        return max(0, int(value))
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if not text:
+            return 0
+        compact_match = re.match(r"^([\d.,]+)\s*(k|mil|m|mi|b|bi)\b", text)
+        if compact_match:
+            num_str = compact_match.group(1).replace(",", ".")
+            suffix = compact_match.group(2)
+            try:
+                base = float(num_str)
+                mult = 1
+                if suffix in ("k", "mil"):
+                    mult = 1_000
+                elif suffix in ("m", "mi"):
+                    mult = 1_000_000
+                elif suffix in ("b", "bi"):
+                    mult = 1_000_000_000
+                return max(0, int(round(base * mult)))
+            except ValueError:
+                return 0
+        digits_only = re.sub(r"[^\d]", "", text)
+        if digits_only:
+            try:
+                return max(0, int(digits_only))
+            except ValueError:
+                return 0
+    return 0
+
+
+def extract_view_count(entry: Optional[dict]) -> int:
+    """Extrai o número inteiro de visualizações buscando view_count e campos alternativos."""
+    if not isinstance(entry, dict):
+        return 0
+
+    direct_keys = (
+        "view_count",
+        "play_count",
+        "views",
+        "playCount",
+        "viewCount",
+        "video_view_count",
+        "video_play_count",
+    )
+    for key in direct_keys:
+        parsed = _parse_int_views(entry.get(key))
+        if parsed > 0:
+            return parsed
+
+    nested_containers = ("statistics", "stats", "statsV2", "video_info")
+    nested_keys = ("playCount", "play_count", "viewCount", "view_count", "views")
+    for container_key in nested_containers:
+        container = entry.get(container_key)
+        if isinstance(container, dict):
+            for key in nested_keys:
+                parsed = _parse_int_views(container.get(key))
+                if parsed > 0:
+                    return parsed
+
+    return 0
+
+
+def _extract_thumbnail(entry: dict) -> str:
+    thumb = entry.get("thumbnail")
+    if thumb:
+        return str(thumb)
+    thumbs = entry.get("thumbnails")
+    if isinstance(thumbs, list) and thumbs:
+        for item in reversed(thumbs):
+            if isinstance(item, dict) and item.get("url"):
+                return str(item["url"])
+    return ""
+
+
+def _resolve_video_url(entry: dict, target_url: str) -> Optional[str]:
+    video_url = entry.get("webpage_url") or entry.get("url")
+    if isinstance(video_url, str) and video_url.startswith(("http://", "https://")):
+        return video_url
+
+    vid_id = str(entry.get("id") or "")
+    ie_key = str(entry.get("ie_key") or "").lower()
+    if vid_id and ("youtube" in target_url.lower() or "youtube" in ie_key):
+        if "/shorts" in target_url.lower():
+            return f"https://www.youtube.com/shorts/{vid_id}"
+        return f"https://www.youtube.com/watch?v={vid_id}"
+
+    return str(video_url) if video_url else None
+
+
+def _enrich_video_metadata(video: dict, browser: Optional[str]) -> dict:
+    """Fallback com extract_flat=False para preencher view_count real quando vier zerado."""
+    detail_opts = {
+        "extract_flat": False,
+        "quiet": True,
+        "no_warnings": True,
+        "ignoreerrors": True,
+        "skip_download": True,
+        "socket_timeout": 15,
+        **get_cookie_opts(browser),
+    }
+    try:
+        with yt_dlp.YoutubeDL(detail_opts) as ydl:
+            full_info = ydl.extract_info(video["url"], download=False)
+        if isinstance(full_info, dict):
+            real_views = extract_view_count(full_info)
+            if real_views > 0:
+                video["view_count"] = int(real_views)
+            if not video.get("thumbnail"):
+                video["thumbnail"] = _extract_thumbnail(full_info)
+            full_desc = full_info.get("description")
+            if full_desc and (not video.get("description") or video["description"] == video.get("title")):
+                video["description"] = full_desc
+            full_title = full_info.get("title")
+            if full_title and (not video.get("title") or video["title"].startswith("Vídeo ")):
+                video["title"] = full_title
+    except Exception:
+        pass
+    return video
+
+
 @app.get("/")
 def health_check():
     return {"status": "online", "output_dir": str(BASE_DIR)}
@@ -72,9 +198,11 @@ def health_check():
 @app.post("/api/fetch-profile")
 def fetch_profile(req: FetchProfileRequest):
     target_url = normalize_profile_url(req.url)
+    max_limit = max(1, min(req.limit, 100))
+
     ydl_opts = {
         "extract_flat": "in_playlist",
-        "playlistend": max(1, min(req.limit, 100)),
+        "playlistend": max_limit,
         "quiet": True,
         "no_warnings": True,
         "ignoreerrors": True,
@@ -88,33 +216,58 @@ def fetch_profile(req: FetchProfileRequest):
         if not info:
             raise HTTPException(status_code=400, detail="Não foi possível ler os dados deste perfil.")
 
-        entries = info.get("entries") or [info]
+        raw_entries = info.get("entries")
+        entries = list(raw_entries) if raw_entries is not None else [info]
         profile_name = info.get("uploader") or info.get("channel") or info.get("title") or "Perfil"
         videos = []
 
-        for entry in entries:
+        for idx, entry in enumerate(entries):
+            if len(videos) >= max_limit:
+                break
             if not entry:
                 continue
-            vid_id = str(entry.get("id") or "")
-            video_url = entry.get("webpage_url") or entry.get("url")
+
+            video_url = _resolve_video_url(entry, target_url)
             if not video_url:
                 continue
 
-            thumb = entry.get("thumbnail")
-            if not thumb and entry.get("thumbnails"):
-                thumb = entry["thumbnails"][-1].get("url")
-
+            vid_id = str(entry.get("id") or f"clip_{idx + 1}")
+            thumb = _extract_thumbnail(entry)
             title = entry.get("title") or entry.get("description") or f"Vídeo {vid_id}"
+            view_count = extract_view_count(entry)
+
             videos.append(
                 {
                     "id": vid_id,
                     "title": title,
                     "description": entry.get("description") or title,
-                    "thumbnail": thumb or "",
-                    "view_count": entry.get("view_count") or 0,
+                    "thumbnail": thumb,
+                    "view_count": int(view_count),
                     "url": video_url,
                 }
             )
+
+        # Fallback paralelo: enriquece metadados completos apenas para vídeos cujo view_count veio 0
+        indices_missing_views = [i for i, v in enumerate(videos) if v["view_count"] <= 0]
+        if indices_missing_views:
+            max_workers = min(6, len(indices_missing_views))
+            with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                future_to_idx = {
+                    executor.submit(_enrich_video_metadata, dict(videos[i]), req.browser): i
+                    for i in indices_missing_views
+                }
+                for future in as_completed(future_to_idx):
+                    idx = future_to_idx[future]
+                    try:
+                        enriched = future.result()
+                        enriched["view_count"] = int(enriched.get("view_count") or 0)
+                        videos[idx] = enriched
+                    except Exception:
+                        pass
+
+        # Garante view_count sempre inteiro no JSON de resposta
+        for v in videos:
+            v["view_count"] = int(v.get("view_count") or 0)
 
         return {"profile_name": profile_name, "videos": videos}
 
@@ -142,7 +295,7 @@ def download_video(req: DownloadRequest):
         vid_id = str(meta.get("id") or "clip")
         title = meta.get("title") or f"video_{vid_id}"
         description = meta.get("description") or title
-        views = meta.get("view_count") or 0
+        views = extract_view_count(meta)
         uploader = req.profile_name or meta.get("uploader") or meta.get("channel") or "Desconhecido"
         original_url = meta.get("webpage_url") or req.video_url
 

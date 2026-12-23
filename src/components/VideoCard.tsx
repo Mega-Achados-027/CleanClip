@@ -34,7 +34,8 @@ export const VideoCard: React.FC<VideoCardProps> = ({
   const [imgError, setImgError] = useState(false);
   const [copiedFolder, setCopiedFolder] = useState(false);
 
-  const formattedViews = formatViews(video.views);
+  const numericViewCount = Number(video.view_count ?? video.views ?? 0) || 0;
+  const formattedViews = formatViews(numericViewCount);
   const { status, folder, errorMessage } = downloadState;
 
   const handleCopyFolder = (e: React.MouseEvent) => {
@@ -116,7 +117,7 @@ export const VideoCard: React.FC<VideoCardProps> = ({
 
         {/* Badge de visualizações formatadas sobre a imagem em violet-500 */}
         <div
-          title={`${video.views} visualizações`}
+          title={`${numericViewCount.toLocaleString('pt-BR')} visualizações`}
           className="absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 rounded-md bg-violet-500 px-2 py-1 text-xs font-semibold text-white shadow-sm border border-violet-400/50 font-mono tabular-nums"
         >
           <Eye className="h-3.5 w-3.5 text-white shrink-0 stroke-[2.25]" />
