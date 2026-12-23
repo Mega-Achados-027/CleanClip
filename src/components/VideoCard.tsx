@@ -34,7 +34,8 @@ export const VideoCard: React.FC<VideoCardProps> = ({
   const [imgError, setImgError] = useState(false);
   const [copiedFolder, setCopiedFolder] = useState(false);
 
-  const numericViewCount = Number(video.view_count ?? video.views ?? 0) || 0;
+  const rawViews = Number(video.view_count ?? video.views ?? video.viewCount ?? 0);
+  const numericViewCount = Number.isFinite(rawViews) ? Math.max(0, Math.round(rawViews)) : 0;
   const formattedViews = formatViews(numericViewCount);
   const { status, folder, errorMessage } = downloadState;
 

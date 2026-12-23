@@ -25,7 +25,7 @@ import {
   DownloadVideoPayload,
   DownloadVideoResponse,
   FetchProfilePayload,
-  FetchProfileResponse,
+  RawFetchProfileResponse,
   ToastItem,
   VideoDownloadState,
   VideoItem,
@@ -139,23 +139,31 @@ export default function App() {
         throw new Error(errorDetail);
       }
 
-      const data: FetchProfileResponse = await response.json();
+      const data: RawFetchProfileResponse = await response.json();
       const rawVideos = Array.isArray(data.videos) ? data.videos : [];
       const seenIds = new Set<string>();
-      const loadedVideos: VideoItem[] = rawVideos.map((v, idx) => {
-        const baseId = String(v.id || v.url || `clip_${idx + 1}`).trim() || `clip_${idx + 1}`;
+      const loadedVideos: VideoItem[] = rawVideos.map((item, idx) => {
+        const baseId = String(item.id ?? item.url ?? `clip_${idx + 1}`).trim() || `clip_${idx + 1}`;
         const uniqueId = seenIds.has(baseId) ? `${baseId}_${idx + 1}` : baseId;
         seenIds.add(uniqueId);
 
-        const numericViews =
-          typeof v.view_count === 'number' && Number.isFinite(v.view_count)
-            ? Math.max(0, Math.round(v.view_count))
-            : parseViewsCount(v.view_count ?? v.views);
+        const rawViewValue = item.view_count ?? item.views ?? item.viewCount ?? 0;
+        const directNumber = Number(rawViewValue);
+        const normalizedViewCount =
+          rawViewValue !== '' &&
+          rawViewValue !== null &&
+          rawViewValue !== undefined &&
+          Number.isFinite(directNumber)
+            ? Math.max(0, Math.round(directNumber))
+            : parseViewsCount(rawViewValue);
 
         return {
-          ...v,
           id: uniqueId,
-          view_count: numericViews,
+          title: item.title || item.description || `Vídeo ${idx + 1}`,
+          description: item.description,
+          thumbnail: item.thumbnail || '',
+          view_count: normalizedViewCount,
+          url: item.url || '',
         };
       });
 
@@ -299,7 +307,7 @@ export default function App() {
   // Filtragem por texto e Ordenação imediata ("Mais recentes (padrão)", "Mais vistos", "Menos vistos")
   const sortedVideos = useMemo(() => {
     const query = searchFilter.trim().toLowerCase();
-    const filteredVideos = videos.filter((v) => {
+    const filtered = videos.filter((v) => {
       if (!query) return true;
       return (
         (v.title || '').toLowerCase().includes(query) ||
@@ -308,16 +316,16 @@ export default function App() {
     });
 
     if (sortBy === 'most_viewed') {
-      return [...filteredVideos].sort(
-        (a, b) => Number(b.view_count || 0) - Number(a.view_count || 0)
+      return [...filtered].sort(
+        (a, b) => Number(b.view_count ?? 0) - Number(a.view_count ?? 0)
       );
     }
     if (sortBy === 'least_viewed') {
-      return [...filteredVideos].sort(
-        (a, b) => Number(a.view_count || 0) - Number(b.view_count || 0)
+      return [...filtered].sort(
+        (a, b) => Number(a.view_count ?? 0) - Number(b.view_count ?? 0)
       );
     }
-    return filteredVideos;
+    return [...filtered];
   }, [videos, searchFilter, sortBy]);
 
   // Download em lote: um por vez (sequencial) para não travar o backend

@@ -7,7 +7,21 @@ export interface VideoItem {
   thumbnail: string;
   view_count: number;
   views?: number | string;
+  viewCount?: number | string;
   url: string;
+}
+
+export type Video = VideoItem;
+
+export interface RawVideoItem {
+  id?: string | number;
+  title?: string;
+  description?: string;
+  thumbnail?: string;
+  view_count?: number | string | null;
+  views?: number | string | null;
+  viewCount?: number | string | null;
+  url?: string;
 }
 
 export interface FetchProfilePayload {
@@ -19,6 +33,11 @@ export interface FetchProfilePayload {
 export interface FetchProfileResponse {
   profile_name: string;
   videos: VideoItem[];
+}
+
+export interface RawFetchProfileResponse {
+  profile_name?: string;
+  videos?: RawVideoItem[];
 }
 
 export interface DownloadVideoPayload {

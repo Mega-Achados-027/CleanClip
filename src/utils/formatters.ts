@@ -1,10 +1,18 @@
 import { FetchProfileResponse } from '../types';
 
 /**
- * Formata a quantidade de visualizações de forma legível em pt-BR (ex: 12,4 mil, 1,2 mi ou número formatado)
+ * Formata a quantidade de visualizações de forma legível em pt-BR (ex.: 322, 1,2 mil, 26,8 mil, 1,5 mi)
  */
 export function formatViews(views: number | string | undefined | null): string {
-  const num = parseViewsCount(views);
+  if (views === undefined || views === null || views === '') {
+    return '0';
+  }
+
+  const direct = typeof views === 'number' ? views : Number(views);
+  const num = Number.isFinite(direct)
+    ? Math.max(0, Math.round(direct))
+    : parseViewsCount(views);
+
   if (!Number.isFinite(num) || num <= 0) {
     return '0';
   }
@@ -13,7 +21,7 @@ export function formatViews(views: number | string | undefined | null): string {
 }
 
 function formatNumericViewsPtBr(num: number): string {
-  if (!Number.isFinite(num) || num < 0) return '0';
+  if (!Number.isFinite(num) || num <= 0) return '0';
 
   if (num >= 999_950_000) {
     const val = (num / 1_000_000_000).toFixed(1).replace(/\.0$/, '').replace('.', ',');
@@ -31,13 +39,23 @@ function formatNumericViewsPtBr(num: number): string {
 }
 
 /**
- * Converte visualizações (número ou string como "12,4 mil", "12.5K", "1,2 mi", "1.2M") em número inteiro
+ * Converte visualizações (número ou string como "26800", "26,8 mil", "12.5K", "1,5 mi", "1.2M") em número inteiro
  */
 export function parseViewsCount(views: number | string | undefined | null): number {
   if (views === undefined || views === null || views === '') return 0;
-  if (typeof views === 'number') return Number.isFinite(views) ? Math.max(0, Math.round(views)) : 0;
+  if (typeof views === 'number') {
+    return Number.isFinite(views) ? Math.max(0, Math.round(views)) : 0;
+  }
 
-  const trimmed = views.trim().toLowerCase();
+  const trimmed = String(views).trim().toLowerCase();
+  if (!trimmed) return 0;
+
+  // Inteiro puro ou decimal puro (ex.: "26800" ou "26800.0")
+  if (/^\d+(\.\d+)?$/.test(trimmed)) {
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? Math.max(0, Math.round(parsed)) : 0;
+  }
+
   const match = trimmed.match(/^([\d.,]+)\s*(k|mil|m|mi|b|bi)?$/i);
   if (!match) {
     const raw = Number(trimmed.replace(/[^\d]/g, ''));
